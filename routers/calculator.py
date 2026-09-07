@@ -12,8 +12,14 @@ from services.calculator import (
     calculate_payroll,
 )
 from services.payroll_excel import build_payroll_workbook
+from services.transport_tax import TransportRequest, TransportResult, calculate_transport_tax
 
 router = APIRouter(prefix="/api/calculator", tags=["calculator"])
+
+
+@router.post("/transport", response_model=TransportResult)
+async def transport_calculator(body: TransportRequest):
+    return calculate_transport_tax(body)
 
 
 class SalaryRequest(BaseModel):
