@@ -5,7 +5,8 @@
 import asyncio
 from datetime import date
 
-from sqlalchemy import select
+from sqlalchemy import select, delete
+from services.rules_2027 import rates_2027, deadlines_2027
 
 from database import AsyncSessionLocal, create_tables
 from models import TaxRate, TaxDeadline
@@ -18,8 +19,8 @@ RATES_2025 = [
     {"code": "opv",       "name": "ОПВ",                 "value": 10.0,  "unit": "percent", "valid_from": date(2025, 1, 1), "valid_to": date(2025, 12, 31), "description": "Обязательные пенсионные взносы (работник)"},
     {"code": "osms_emp",  "name": "ОСМС (сотрудник)",    "value": 2.0,   "unit": "percent", "valid_from": date(2025, 1, 1), "valid_to": date(2025, 12, 31), "description": "Обязательное медстрахование, взнос работника"},
     {"code": "osms_er",   "name": "ОСМС (работодатель)", "value": 3.0,   "unit": "percent", "valid_from": date(2025, 1, 1), "valid_to": date(2025, 12, 31), "description": "Обязательное медстрахование, взнос работодателя"},
-    {"code": "so",        "name": "СО",                  "value": 3.5,   "unit": "percent", "valid_from": date(2025, 1, 1), "valid_to": date(2025, 12, 31), "description": "Социальные отчисления (работодатель)"},
-    {"code": "sn",        "name": "СН",                  "value": 9.5,   "unit": "percent", "valid_from": date(2025, 1, 1), "valid_to": date(2025, 12, 31), "description": "Социальный налог (работодатель)"},
+    {"code": "so",        "name": "СО",                  "value": 5.0,   "unit": "percent", "valid_from": date(2025, 1, 1), "valid_to": date(2025, 12, 31), "description": "Социальные отчисления (работодатель)"},
+    {"code": "sn",        "name": "СН",                  "value": 11.0,  "unit": "percent", "valid_from": date(2025, 1, 1), "valid_to": date(2025, 12, 31), "description": "Социальный налог (работодатель)"},
     {"code": "opvr",      "name": "ОПВР (работодатель)",  "value": 2.5,   "unit": "percent", "valid_from": date(2025, 1, 1), "valid_to": date(2025, 12, 31), "description": "Обязательные пенсионные взносы работодателя (повышен до 3.5% с 2026)"},
     {"code": "nds",       "name": "НДС",                 "value": 12.0,  "unit": "percent", "valid_from": date(2025, 1, 1), "valid_to": date(2025, 12, 31), "description": "Налог на добавленную стоимость (повышен до 16% с 2026)"},
     {"code": "kpn",       "name": "КПН",                 "value": 20.0,  "unit": "percent", "valid_from": date(2025, 1, 1), "valid_to": date(2025, 12, 31), "description": "Корпоративный подоходный налог"},
@@ -135,7 +136,15 @@ async def seed() -> None:
     async with AsyncSessionLocal() as session:
         rates_added = 0
         rates_updated = 0
-        for data in [*RATES_2025, *RATES_2026]:
+        new_rates = rates_2027(RATES_2026)
+        for row in RATES_2026:
+            row["valid_to"] = date(2026, 12, 31)
+            if row["code"] in ("ipn", "ipn_high"):
+                row["description"] = "Годовой порог 8 500 МРП нарастающим итогом; не месячный порог."
+            if row["code"] == "kpn_small":
+                row["name"] = "КПН (ошибочная историческая запись)"
+                row["description"] = "Не является общей ставкой для малого бизнеса; не применять."
+        for data in [*RATES_2025, *RATES_2026, *new_rates]:
             result = await session.execute(
                 select(TaxRate).where(
                     TaxRate.code == data["code"],
@@ -158,7 +167,9 @@ async def seed() -> None:
                     rates_updated += 1
 
         deadlines_added = 0
-        for data in [*DEADLINES_2025, *DEADLINES_2026]:
+        old_titles = ["НДС — IV квартал 2026", "Упрощённая декларация ИП — II полугодие 2026"]
+        await session.execute(delete(TaxDeadline).where(TaxDeadline.title.in_(old_titles), TaxDeadline.due_date == date(2027,2,16)))
+        for data in [*DEADLINES_2025, *[d for d in DEADLINES_2026 if d["title"] not in old_titles], *deadlines_2027()]:
             result = await session.execute(
                 select(TaxDeadline).where(
                     TaxDeadline.title == data["title"],

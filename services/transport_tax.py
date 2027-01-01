@@ -1,4 +1,4 @@
-"""Personal passenger cars, 2025/2026. Legal audit: docs/transport-tax.md."""
+"""Personal passenger cars, 2025–2027. Legal audit: docs/transport-tax.md."""
 from datetime import date
 from decimal import Decimal, ROUND_HALF_UP
 from typing import Literal
@@ -6,7 +6,7 @@ from typing import Literal
 from pydantic import BaseModel, Field, StrictBool, model_validator
 
 
-MRP = {2025: 3932, 2026: 4325}
+MRP = {2025: 3932, 2026: 4325, 2027: 4693}
 # Inclusive upper bound, MRP rate, lower bound for the 7 tenge supplement.
 STANDARD = ((1100, 1, 0), (1500, 2, 1100), (2000, 3, 1500),
             (2500, 6, 2000), (3000, 9, 2500), (4000, 15, 3000),
@@ -16,9 +16,9 @@ SPECIAL_2025 = ((3200, 35, 3000), (3500, 46, 3200),
 
 
 class TransportRequest(BaseModel):
-    tax_year: Literal[2025, 2026]
+    tax_year: Literal[2025, 2026, 2027]
     engine_cc: int = Field(strict=True, gt=0, le=20000)
-    manufacture_year: int = Field(strict=True, ge=1900, le=2026)
+    manufacture_year: int = Field(strict=True, ge=1900, le=2027)
     acquired_on: date
     disposed_on: date | None = None
     post_2013_import_or_production: StrictBool | None = None
@@ -83,13 +83,15 @@ def calculate_transport_tax(body: TransportRequest) -> TransportResult:
     supplement = (volume - lower) * 7 if volume > 1500 else 0
     age = year - body.manufacture_year
     coefficient = Decimal("1")
-    if year == 2026:
+    if year >= 2026:
         coefficient = Decimal("0.5") if age > 20 else Decimal("0.7") if age > 10 else Decimal("1")
     start = max(year * 12, _month_index(body.acquired_on))
     end = min((year + 1) * 12, _month_index(body.disposed_on) if body.disposed_on else (year + 1) * 12)
     months = max(0, end - start)
     exempt = 0
     warnings = []
+    if year == 2027:
+        warnings.append("1 апреля 2028 приходится на субботу; уточните перенос срока по официальному календарю 2028 года.")
     if body.exemption != "none":
         if volume > 4000 and body.acquired_on > date(2013, 12, 31):
             warnings.append("Льгота не применяется: объём свыше 4 000 см³ и смена собственника после 31.12.2013.")

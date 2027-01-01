@@ -171,7 +171,7 @@ def _build_employer_sheet(ws, result, period: str):
 
     _header_row(ws, 3, [
         "№", "ФИО",
-        "Оклад\n(брутто)", "ОПВР\n(3.5%)", "СО\n(5%)",
+        "Оклад\n(брутто)", "ОПВР", "СО\n(5%)",
         "ООСМС\n(3%)", "СН\n(6%)", "Итого затрат",
     ])
 
@@ -207,7 +207,7 @@ def _build_data_sheet(ws, employees: list[dict]):
     а не расчётные значения.
     """
     ws.title = "_data"
-    headers = ["id", "name", "position", "gross_salary", "children", "alimony_children"]
+    headers = ["id", "name", "position", "gross_salary", "social_deduction", "taxable_ytd", "opvr_exempt", "alimony_children"]
     for col, h in enumerate(headers, 1):
         ws.cell(row=1, column=col, value=h).font = Font(bold=True, size=9, name="Calibri")
     for row_idx, emp in enumerate(employees, 2):
