@@ -1,3 +1,4 @@
+from typing import Literal
 from fastapi import APIRouter
 from fastapi.responses import StreamingResponse
 from pydantic import BaseModel, Field
@@ -23,6 +24,12 @@ async def transport_calculator(body: TransportRequest):
 
 
 class SalaryRequest(BaseModel):
+    year: Literal[2026, 2027] = 2027
+    taxable_ytd: int = Field(0, ge=0)
+    opvr_exempt: bool = False
+    sn_partial_month: bool = False
+    social_deduction: int = Field(0, ge=0)
+    apply_base_deduction: bool = True
     gross_salary: float = Field(..., gt=0)
     has_child_deduction: bool = False
     children_count: int = Field(0, ge=0, le=10)
@@ -31,6 +38,12 @@ class SalaryRequest(BaseModel):
 
 
 class ReverseRequest(BaseModel):
+    year: Literal[2026, 2027] = 2027
+    taxable_ytd: int = Field(0, ge=0)
+    opvr_exempt: bool = False
+    sn_partial_month: bool = False
+    social_deduction: int = Field(0, ge=0)
+    apply_base_deduction: bool = True
     net_salary: float = Field(..., gt=0)
     has_child_deduction: bool = False
     children_count: int = Field(0, ge=0, le=10)
@@ -39,19 +52,26 @@ class ReverseRequest(BaseModel):
 
 
 class VacationRequest(BaseModel):
-    gross_monthly: float = Field(..., gt=0)
+    earnings: float = Field(..., gt=0)
+    worked_days: int = Field(..., gt=0, le=366)
     vacation_days: int = Field(..., gt=0, le=365)
 
 
 class SickLeaveRequest(BaseModel):
-    gross_monthly: float = Field(..., gt=0)
-    sick_days: int = Field(..., gt=0, le=365)
-    seniority_years: float = Field(..., ge=0)
+    earnings: float = Field(..., gt=0)
+    worked_days: int = Field(..., gt=0, le=366)
+    sick_days: int = Field(..., gt=0, le=31)
+    year: Literal[2026, 2027] = 2027
 
 
 class IpRequest(BaseModel):
-    income: float = Field(..., gt=0)
-    mode: str = Field("simplified", description="simplified — упрощёнка (3%), patent — патент (1%)")
+    income: float = Field(..., ge=0)
+    mode: Literal["simplified"] = "simplified"
+    year: Literal[2026, 2027] = 2027
+    social_income: int = Field(..., ge=0)
+    prior_income: int = Field(0, ge=0)
+    rate: float = Field(4, ge=2, le=6)
+    opvr_exempt: bool = False
     months: int = Field(6, ge=1, le=12)
 
 
@@ -137,6 +157,9 @@ async def salary_calculator(body: SalaryRequest):
         children_count=body.children_count,
         entity_type=body.entity_type,
         alimony_children=body.alimony_children,
+        year=body.year, taxable_ytd=body.taxable_ytd, opvr_exempt=body.opvr_exempt,
+        sn_partial_month=body.sn_partial_month, social_deduction=body.social_deduction,
+        apply_base_deduction=body.apply_base_deduction,
     ))
 
 
@@ -148,12 +171,15 @@ async def reverse_calculator(body: ReverseRequest):
         children_count=body.children_count,
         entity_type=body.entity_type,
         alimony_children=body.alimony_children,
+        year=body.year, taxable_ytd=body.taxable_ytd, opvr_exempt=body.opvr_exempt,
+        sn_partial_month=body.sn_partial_month, social_deduction=body.social_deduction,
+        apply_base_deduction=body.apply_base_deduction,
     ))
 
 
 @router.post("/vacation", response_model=VacationOut)
 async def vacation_calculator(body: VacationRequest):
-    r = calculate_vacation(body.gross_monthly, body.vacation_days)
+    r = calculate_vacation(body.earnings, body.vacation_days, body.worked_days)
     return VacationOut(
         gross_monthly=r.gross_monthly,
         vacation_days=r.vacation_days,
@@ -164,7 +190,7 @@ async def vacation_calculator(body: VacationRequest):
 
 @router.post("/sick-leave", response_model=SickLeaveOut)
 async def sick_leave_calculator(body: SickLeaveRequest):
-    r = calculate_sick_leave(body.gross_monthly, body.sick_days, body.seniority_years)
+    r = calculate_sick_leave(body.earnings, body.sick_days, body.worked_days, body.year)
     return SickLeaveOut(
         gross_monthly=r.gross_monthly,
         sick_days=r.sick_days,
@@ -177,7 +203,7 @@ async def sick_leave_calculator(body: SickLeaveRequest):
 
 @router.post("/ip", response_model=IpTaxOut)
 async def ip_calculator(body: IpRequest):
-    r = calculate_ip_tax(body.income, body.mode, body.months)
+    r = calculate_ip_tax(body.income, body.mode, body.months, body.year, body.social_income, body.rate, body.prior_income, body.opvr_exempt)
     return IpTaxOut(
         mode=r.mode,
         income=r.income,
@@ -196,6 +222,11 @@ async def ip_calculator(body: IpRequest):
 # ─── Пакетный расчёт (ведомость) ──────────────────────────────────────────────
 
 class PayrollEmployeeIn(BaseModel):
+    taxable_ytd: int = Field(0, ge=0)
+    opvr_exempt: bool = False
+    sn_partial_month: bool = False
+    social_deduction: int = Field(0, ge=0)
+    apply_base_deduction: bool = True
     id: str
     name: str
     position: str = ""
@@ -205,6 +236,7 @@ class PayrollEmployeeIn(BaseModel):
 
 
 class PayrollRequest(BaseModel):
+    year: Literal[2026, 2027] = 2027
     employees: list[PayrollEmployeeIn] = Field(..., min_length=1)
 
 
@@ -251,7 +283,7 @@ class PayrollOut(BaseModel):
 
 @router.post("/payroll", response_model=PayrollOut)
 async def payroll_calculator(body: PayrollRequest):
-    result = calculate_payroll([e.model_dump() for e in body.employees])
+    result = calculate_payroll([e.model_dump() for e in body.employees], body.year)
     return PayrollOut(
         employees=[PayrollEmployeeOut(**vars(row)) for row in result.employees],
         totals=PayrollTotalsOut(**vars(result.totals)),
@@ -259,14 +291,15 @@ async def payroll_calculator(body: PayrollRequest):
 
 
 class PayrollExportRequest(BaseModel):
+    year: Literal[2026, 2027] = 2027
     employees: list[PayrollEmployeeIn] = Field(..., min_length=1)
-    period: str = "Май 2026"
+    period: str = "Январь 2027"
 
 
 @router.post("/payroll/export")
 async def payroll_export(body: PayrollExportRequest):
     employees = [e.model_dump() for e in body.employees]
-    result = calculate_payroll(employees)
+    result = calculate_payroll(employees, body.year)
     buf = build_payroll_workbook(result, body.period, employees)
     # RFC 5987: filename* с UTF-8 percent-encoding — все символы ASCII,
     # поэтому latin-1 кодировка заголовка не ломается

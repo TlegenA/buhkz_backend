@@ -34,7 +34,7 @@ async def get_mrp(db: AsyncSession = Depends(get_db)):
     )
     rate = result.scalar_one_or_none()
     if not rate:
-        return {"value": 4325, "valid_from": "2026-01-01", "source": "fallback"}
+        return {"value": 4693, "valid_from": "2027-01-01", "source": "fallback"}
     return {"value": float(rate.value), "valid_from": rate.valid_from.isoformat(), "source": rate.source}
 
 
@@ -45,7 +45,7 @@ async def get_mzp(db: AsyncSession = Depends(get_db)):
     )
     rate = result.scalar_one_or_none()
     if not rate:
-        return {"value": 85000, "valid_from": "2026-01-01", "source": "fallback"}
+        return {"value": 110000, "valid_from": "2027-01-01", "source": "fallback"}
     return {"value": float(rate.value), "valid_from": rate.valid_from.isoformat(), "source": rate.source}
 
 

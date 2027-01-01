@@ -90,7 +90,7 @@ class TransportTests(unittest.TestCase):
     def test_invalid_inputs(self):
         for changes in [dict(engine_cc=-1), dict(engine_cc=0), dict(engine_cc="abc"),
                         dict(engine_cc=1.5), dict(engine_cc=True), dict(engine_cc=20001),
-                        dict(tax_year=2027), dict(manufacture_year=2027),
+                        dict(tax_year=2028), dict(manufacture_year=2027),
                         dict(acquired_on="2027-01-01"), dict(acquired_on="2026-02-30"),
                         dict(disposed_on="2019-01-01"), dict(exemption="unknown"),
                         dict(exemption="mother"), dict(tax_year=2025, engine_cc=3500),

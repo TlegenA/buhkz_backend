@@ -1,43 +1,15 @@
 from dataclasses import dataclass
+from decimal import Decimal, ROUND_HALF_UP
 
-# Базовые показатели 2026
-MZP = 85_000    # МЗП
-MRP = 4_325     # МРП
 
-# ОПВ (работник) — 10%, потолок 50 МЗП
-OPV_RATE = 0.10
-OPV_CAP = MZP * 50              # 4 250 000
+def money(value):
+    return int(Decimal(str(value)).quantize(Decimal("1"), rounding=ROUND_HALF_UP))
 
-# ВОСМС (работник) — 2%, потолок 20 МЗП
-OSMS_EMPLOYEE_RATE = 0.02
-OSMS_EMPLOYEE_CAP = MZP * 20    # 1 700 000
 
-# ИПН — базовый вычет 30 МРП; прогрессивная шкала
-# Порог 15% = 8 500 МРП в год (ст.363 НК РК 2026), месячный эквивалент:
-BASE_DEDUCTION = MRP * 30                       # 129 750
-IPN_THRESHOLD = MRP * 8_500 // 12              # ~3 063 541 тг/мес
-IPN_RATE_LOW = 0.10
-IPN_RATE_HIGH = 0.15
-
-# ОПВР (работодатель) — 3.5%, потолок 50 МЗП  (НОВЫЙ с 2026)
-OPVR_RATE = 0.035
-OPVR_CAP = MZP * 50
-
-# СО (работодатель) — 5% от (gross − ОПВ), база min 1МЗП max 7МЗП
-SO_RATE = 0.05
-SO_BASE_MIN = MZP
-SO_BASE_MAX = MZP * 7           # 595 000
-
-# ООСМС (работодатель) — 3%, потолок 40 МЗП
-OSMS_EMPLOYER_RATE = 0.03
-OSMS_EMPLOYER_CAP = MZP * 40    # 3 400 000
-
-# СН (работодатель) — 6% от (gross − ОПВ − ВОСМС), мин. база 14 МРП
-SN_RATE = 0.06
-SN_BASE_MIN = MRP * 14          # 60 550
+PARAMETERS = {2026: (4325, 85000, 0.035), 2027: (4693, 110000, 0.045)}
 
 # Ставки алиментов от чистой зарплаты (ст.139 Кодекса РК о браке и семье)
-ALIMONY_RATES = {1: 0.25, 2: 0.33}
+ALIMONY_RATES = {1: 0.25, 2: 1 / 3}
 ALIMONY_RATE_3_PLUS = 0.50
 
 
@@ -65,12 +37,8 @@ class SalaryResult:
     salary_after_alimony: int = 0
 
 
-def _calc_ipn(ipn_base: int) -> int:
-    if ipn_base <= 0:
-        return 0
-    if ipn_base <= IPN_THRESHOLD:
-        return round(ipn_base * IPN_RATE_LOW)
-    return round(IPN_THRESHOLD * IPN_RATE_LOW + (ipn_base - IPN_THRESHOLD) * IPN_RATE_HIGH)
+def _calc_ipn(base: int, threshold: int) -> int:
+    return money(min(base, threshold) * 0.10 + max(0, base - threshold) * 0.15)
 
 
 def calculate_salary(
@@ -79,98 +47,46 @@ def calculate_salary(
     children_count: int = 0,
     entity_type: str = "ТОО",
     alimony_children: int = 0,
+    year: int = 2027,
+    taxable_ytd: int = 0,
+    opvr_exempt: bool = False,
+    sn_partial_month: bool = False,
+    apply_base_deduction: bool = True,
+    social_deduction: int = 0,
 ) -> SalaryResult:
-    gross = int(gross)
-
-    # 1. ОПВ — 10%, потолок 50 МЗП
-    opv = round(min(gross, OPV_CAP) * OPV_RATE)
-
-    # 2. ВОСМС работника — 2%, потолок 20 МЗП
-    osms_employee = round(min(gross, OSMS_EMPLOYEE_CAP) * OSMS_EMPLOYEE_RATE)
-
-    # 3. База ИПН = gross − ОПВ − ВОСМС − базовый вычет (30 МРП)
-    extra_deduction = 0
-    if has_child_deduction and children_count > 0:
-        # Социальный вычет на детей-инвалидов: 882 МРП в год на ребёнка
-        extra_deduction = round(MRP * 882 / 12 * children_count)
-
-    ipn_base = gross - opv - osms_employee - BASE_DEDUCTION - extra_deduction
-    ipn = _calc_ipn(ipn_base)
-
-    # 4. Чистая зарплата
-    net_salary = gross - opv - osms_employee - ipn
-
-    # 5. Расходы работодателя
-    # ОПВР — 3.5%, потолок 50 МЗП (новый с 2026)
-    opvr = round(min(gross, OPVR_CAP) * OPVR_RATE)
-
-    # СО — 5% от (gross − ОПВ), база min 1МЗП, max 7МЗП
-    so_base = min(max(gross - opv, SO_BASE_MIN), SO_BASE_MAX)
-    so = round(so_base * SO_RATE)
-
-    # ООСМС — 3%, потолок 40 МЗП
-    osms_employer = round(min(gross, OSMS_EMPLOYER_CAP) * OSMS_EMPLOYER_RATE)
-
-    # СН — 6% от (gross − ОПВ − ВОСМС), мин. база 14 МРП
-    sn_base = max(gross - opv - osms_employee, SN_BASE_MIN)
-    sn = round(sn_base * SN_RATE)
-
-    total_cost = gross + opvr + so + osms_employer + sn
-
-    # 6. Алименты + вознаграждение судебного исполнителя (1 МРП, ст. 117 Закона об исполнит. производстве)
-    alimony = 0
-    alimony_rate = 0.0
-    executor_fee = 0
-    if alimony_children > 0:
-        alimony_rate = ALIMONY_RATES.get(alimony_children, ALIMONY_RATE_3_PLUS)
-        alimony = round(net_salary * alimony_rate)
-        executor_fee = MRP
-    salary_after_alimony = net_salary - alimony - executor_fee
-
-    return SalaryResult(
-        gross=gross,
-        opv=opv,
-        osms_employee=osms_employee,
-        ipn_base=max(0, ipn_base),
-        ipn=ipn,
-        net_salary=net_salary,
-        employer=EmployerCosts(
-            opvr=opvr,
-            so=so,
-            osms_employer=osms_employer,
-            sn=sn,
-            total_cost=total_cost,
-        ),
-        alimony=alimony,
-        alimony_rate=alimony_rate,
-        executor_fee=executor_fee,
-        salary_after_alimony=salary_after_alimony,
-    )
+    mrp, mzp, opvr_rate = PARAMETERS[year]
+    gross = money(gross)
+    opv = money(min(gross, mzp * 50) * 0.10)
+    osms_employee = money(min(gross, mzp * 20) * 0.02)
+    # Social deductions must be confirmed by payroll, not inferred from number of children.
+    ipn_base = max(0, gross - opv - osms_employee - (mrp * 30 if apply_base_deduction else 0) - social_deduction)
+    threshold = mrp * 8500
+    ipn = _calc_ipn(taxable_ytd + ipn_base, threshold) - _calc_ipn(taxable_ytd, threshold)
+    net = gross - opv - osms_employee - ipn
+    opvr = money(min(max(gross, mzp), 50 * mzp) * opvr_rate) if gross and not opvr_exempt else 0
+    so = money(min(max(gross - opv, mzp), 7 * mzp) * .05) if gross else 0
+    osms = money(min(gross, 40 * mzp) * .03)
+    sn_base = max(gross - opv - osms_employee, 0 if sn_partial_month else 14 * mrp)
+    sn = money(sn_base * .06) if gross else 0
+    alimony_rate = ALIMONY_RATES.get(alimony_children, ALIMONY_RATE_3_PLUS) if alimony_children else 0
+    alimony = money(net * alimony_rate)
+    return SalaryResult(gross, opv, osms_employee, ipn_base, ipn, net,
+                        EmployerCosts(opvr, so, osms, sn, gross + opvr + so + osms + sn),
+                        alimony, alimony_rate, 0, net - alimony)
 
 
-def calculate_gross_from_net(
-    net: float,
-    has_child_deduction: bool = False,
-    children_count: int = 0,
-    entity_type: str = "ТОО",
-    alimony_children: int = 0,
-) -> SalaryResult:
-    """Бинарный поиск: найти gross, при котором net_salary == net."""
-    net = round(net)
-    lo, hi = float(net), float(net) * 3.0
-    for _ in range(60):
-        mid = (lo + hi) / 2
-        r = calculate_salary(mid, has_child_deduction, children_count, entity_type)
-        if r.net_salary < net:
-            lo = mid
+def calculate_gross_from_net(net: float, **kwargs) -> SalaryResult:
+    target = money(net)
+    lo, hi = target, target * 3 + 10
+    while lo < hi:
+        mid = (lo + hi) // 2
+        if calculate_salary(mid, **kwargs).net_salary < target:
+            lo = mid + 1
         else:
             hi = mid
-    return calculate_salary(round((lo + hi) / 2), has_child_deduction, children_count, entity_type, alimony_children)
-
-
-IP_OSMS_MONTHLY = round(MZP * 1.4 * 0.05)       # 5 950 тг/мес (5% от 1.4 МЗП)
-SIMPLIFIED_YEAR_LIMIT = MRP * 600_000            # 2 595 000 000 тг в год (НК РК 2026)
-PATENT_YEAR_LIMIT = MRP * 3_528                  # 15 258 600 тг в год
+    # Independent levy rounding can make adjacent gross amounts non-monotone by 1.
+    candidates = [calculate_salary(n, **kwargs) for n in range(max(0, lo-10), lo+11)]
+    return min(candidates, key=lambda r: (abs(r.net_salary-target), r.gross))
 
 
 @dataclass
@@ -188,52 +104,23 @@ class IpTaxResult:
     income_remaining: int
 
 
-def calculate_ip_tax(
-    income: float,
-    mode: str = "simplified",
-    months: int = 6,
-) -> IpTaxResult:
-    income = round(income)
-    monthly_income = income // max(months, 1)
-
-    if mode == "simplified":
-        ip_tax = round(income * 0.04)   # 4% — упрощённая декларация (НК РК 2026)
-        income_limit = round(SIMPLIFIED_YEAR_LIMIT * months / 12)
-    else:
-        ip_tax = round(income * 0.01)
-        income_limit = round(PATENT_YEAR_LIMIT * months / 12)
-
-    # ОПВ: 10% от задекларированного дохода, мин. 10% от 1 МЗП
-    opv_monthly = max(round(min(monthly_income, OPV_CAP) * OPV_RATE), round(MZP * OPV_RATE))
-    opv = opv_monthly * months
-
-    # ОПВР: 3.5% от задекларированного дохода
-    opvr_monthly = round(min(monthly_income, OPV_CAP) * OPVR_RATE)
-    opvr = opvr_monthly * months
-
-    # ВОСМС: 5% от 1.4 МЗП (фиксированная)
-    osms = IP_OSMS_MONTHLY * months
-
-    # СО: 5% от (доход − ОПВ), мин. 5% от 1 МЗП
-    so_base_monthly = max(monthly_income - opv_monthly, MZP)
-    so_monthly = round(min(so_base_monthly, SO_BASE_MAX) * SO_RATE)
-    so = so_monthly * months
-
-    total = ip_tax + opv + opvr + osms + so
-
-    return IpTaxResult(
-        mode=mode,
-        income=income,
-        period_months=months,
-        ip_tax=ip_tax,
-        opv=opv,
-        opvr=opvr,
-        osms=osms,
-        so=so,
-        total=total,
-        income_limit=income_limit,
-        income_remaining=max(0, income_limit - income),
-    )
+def calculate_ip_tax(income: float, mode: str = "simplified", months: int = 6,
+                     year: int = 2027, social_income: int = 0, rate: float = 4,
+                     prior_income: int = 0, opvr_exempt: bool = False) -> IpTaxResult:
+    if mode != "simplified":
+        raise ValueError("Патент не применяется с 2026 года")
+    mrp, mzp, opvr_rate = PARAMETERS[year]
+    income = money(income)
+    base = max(social_income, mzp) if social_income else 0
+    opv = money(min(base, mzp * 50) * .1) * months
+    opvr = money(min(base, mzp * 50) * opvr_rate) * months if not opvr_exempt else 0
+    osms = money(mzp * .07) * months
+    # Normative base; administrative interpretation may differ (see docs).
+    so = money(min(base, mzp * 7) * .05) * months
+    tax = money(income * rate / 100)
+    limit = mrp * 600000
+    return IpTaxResult(mode, income, months, tax, opv, opvr, osms, so,
+                       tax + opv + opvr + osms + so, limit, max(0, limit-prior_income-income))
 
 
 @dataclass
@@ -244,16 +131,9 @@ class VacationResult:
     vacation_pay: int
 
 
-def calculate_vacation(gross_monthly: float, vacation_days: int) -> VacationResult:
-    """Среднедневной заработок = среднемесячный / 29.3 (ст. 109 ТК РК)."""
-    gross_monthly = round(gross_monthly)
-    avg_daily = round(gross_monthly / 29.3)
-    return VacationResult(
-        gross_monthly=gross_monthly,
-        vacation_days=vacation_days,
-        avg_daily=avg_daily,
-        vacation_pay=avg_daily * vacation_days,
-    )
+def calculate_vacation(earnings: float, vacation_days: int, worked_days: int) -> VacationResult:
+    avg = earnings / worked_days
+    return VacationResult(money(earnings), vacation_days, money(avg), money(avg * vacation_days))
 
 
 @dataclass
@@ -266,28 +146,10 @@ class SickLeaveResult:
     sick_pay: int
 
 
-def calculate_sick_leave(
-    gross_monthly: float,
-    sick_days: int,
-    seniority_years: float,
-) -> SickLeaveResult:
-    """Коэффициент по непрерывному стажу (ст. 133 Социального кодекса РК)."""
-    gross_monthly = round(gross_monthly)
-    if seniority_years < 1:
-        coeff, label = 0.60, "до 1 года"
-    elif seniority_years < 5:
-        coeff, label = 0.80, "от 1 до 5 лет"
-    else:
-        coeff, label = 1.00, "свыше 5 лет"
-    avg_daily = round(gross_monthly / 29.3)
-    return SickLeaveResult(
-        gross_monthly=gross_monthly,
-        sick_days=sick_days,
-        avg_daily=avg_daily,
-        coefficient=coeff,
-        seniority_label=label,
-        sick_pay=round(avg_daily * sick_days * coeff),
-    )
+def calculate_sick_leave(earnings: float, sick_days: int, worked_days: int, year: int = 2027) -> SickLeaveResult:
+    avg = earnings / worked_days
+    return SickLeaveResult(money(earnings), sick_days, money(avg), 1.0, "Общий случай, один месяц",
+                           min(money(avg * sick_days), PARAMETERS[year][0] * 25))
 
 
 # ─── Пакетный расчёт зарплаты (ведомость) ─────────────────────────────────────
@@ -338,6 +200,7 @@ class PayrollResult:
 
 def calculate_payroll(
     employees: list[dict],
+    year: int = 2027,
 ) -> PayrollResult:
     """
     Пакетный расчёт зарплаты.
@@ -349,7 +212,12 @@ def calculate_payroll(
     for emp in employees:
         r = calculate_salary(
             gross=emp["gross_salary"],
-            children_count=emp.get("children", 0),
+            year=year,
+            taxable_ytd=emp.get("taxable_ytd", 0),
+            opvr_exempt=emp.get("opvr_exempt", False),
+            social_deduction=emp.get("social_deduction", 0),
+            apply_base_deduction=emp.get("apply_base_deduction", True),
+            sn_partial_month=emp.get("sn_partial_month", False),
             alimony_children=emp.get("alimony_children", 0),
         )
         rows.append(PayrollEmployeeResult(
